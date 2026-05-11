@@ -1,0 +1,5 @@
+Rep: Thanks for calling Skid Steer Store. What machine are you working with?
+Customer: I have a Bobcat T650 compact track loader and I am wondering if a brush cutter will fit it.
+Rep: It should fit if you have the standard skid steer quick attach and enough hydraulic flow.
+Customer: I think it is standard flow but I am not sure on the GPM.
+Rep: Let's verify the hydraulic flow before we call it definite.
