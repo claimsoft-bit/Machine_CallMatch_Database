@@ -30,6 +30,15 @@ Use a different database path with:
 FITMENT_DB_PATH=/path/to/fitment.sqlite3 python3 -m fitment_kb init-db
 ```
 
+## Configuration
+
+Keep real credentials out of Git. For local development, create a `.env` file from `.env.example` and set:
+
+```bash
+QUO_API_KEY=your-api-key
+```
+
+The webhook receiver does not need the API key just to receive Quo webhook payloads, but upcoming API fetch/register commands will read it from the environment.
 
 ## Quo Webhook Service
 
