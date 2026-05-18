@@ -72,6 +72,58 @@ class QuoWebhookTests(unittest.TestCase):
         self.assertIsNotNone(result.summary_id)
         self.assertEqual(summary_count, 1)
 
+    def test_sparse_transcript_event_fetches_transcript_from_api(self):
+        class FakeClient:
+            def get_call_transcript(self, call_id):
+                self.call_id = call_id
+                return {
+                    "callId": call_id,
+                    "dialogue": [
+                        {"identifier": "+15555550123", "content": "I have a Bobcat T650 and need a brush cutter."},
+                        {"userId": "US123", "content": "It should fit if hydraulic flow is confirmed."},
+                    ],
+                }
+
+        payload = {
+            "id": "evt-transcript-sparse-001",
+            "type": "call.transcript.completed",
+            "data": {"object": {"callId": "quo-call-003"}},
+        }
+
+        fake_client = FakeClient()
+        with connect() as conn:
+            result = process_webhook_event(conn, payload, api_client=fake_client)
+            transcript = conn.execute("SELECT plain_text FROM call_transcripts").fetchone()["plain_text"]
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(fake_client.call_id, "quo-call-003")
+        self.assertIn("Transcript fetched from Quo API.", result.messages)
+        self.assertIn("Bobcat T650", transcript)
+
+    def test_sparse_summary_event_fetches_summary_from_api(self):
+        class FakeClient:
+            def get_call_summary(self, call_id):
+                self.call_id = call_id
+                return {
+                    "callId": call_id,
+                    "summary": ["Customer asked about fitment."],
+                    "nextSteps": ["Confirm hydraulic flow."],
+                }
+
+        payload = {
+            "id": "evt-summary-sparse-001",
+            "type": "call.summary.completed",
+            "data": {"object": {"callId": "quo-call-004"}},
+        }
+
+        fake_client = FakeClient()
+        with connect() as conn:
+            result = process_webhook_event(conn, payload, api_client=fake_client)
+
+        self.assertTrue(result.accepted)
+        self.assertEqual(fake_client.call_id, "quo-call-004")
+        self.assertIn("Summary fetched from Quo API.", result.messages)
+
 
 if __name__ == "__main__":
     unittest.main()

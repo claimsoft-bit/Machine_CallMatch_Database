@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .extractor import extract_fitment_case
+from .quo_api import QuoApiClient, QuoApiError
 from .repository import (
     fitment_case_exists_for_call,
     insert_fitment_case,
@@ -55,7 +56,7 @@ class WebhookResult:
         }
 
 
-def process_webhook_event(conn, payload: dict[str, Any]) -> WebhookResult:
+def process_webhook_event(conn, payload: dict[str, Any], api_client: QuoApiClient | None = None) -> WebhookResult:
     event_type = normalize_event_type(payload)
     external_id = extract_event_external_id(payload)
     raw_event_id, inserted = insert_raw_event(
@@ -84,7 +85,7 @@ def process_webhook_event(conn, payload: dict[str, Any]) -> WebhookResult:
             messages=["Raw event stored; event type is not handled yet."],
         )
 
-    result = _process_supported_event(conn, payload, event_type, raw_event_id)
+    result = _process_supported_event(conn, payload, event_type, raw_event_id, api_client)
     mark_raw_event_processed(conn, raw_event_id)
     return result
 
@@ -183,7 +184,9 @@ def dialogue_to_plain_text(dialogue: object) -> str | None:
     return "\n".join(lines) if lines else None
 
 
-def _process_supported_event(conn, payload: dict[str, Any], event_type: str, raw_event_id: int) -> WebhookResult:
+def _process_supported_event(
+    conn, payload: dict[str, Any], event_type: str, raw_event_id: int, api_client: QuoApiClient | None
+) -> WebhookResult:
     quo_call_id = extract_quo_call_id(payload)
     if not quo_call_id:
         return WebhookResult(
@@ -194,15 +197,34 @@ def _process_supported_event(conn, payload: dict[str, Any], event_type: str, raw
         )
 
     obj = _payload_object(payload)
+    api_messages: list[str] = []
+    if api_client is not None and event_type in {"call.completed", "call.recording.completed"}:
+        try:
+            obj = {**obj, **api_client.get_call(quo_call_id)}
+            api_messages.append("Call details fetched from Quo API.")
+        except QuoApiError as exc:
+            api_messages.append(f"Could not fetch call details from Quo API: {exc}")
+
     call_id = upsert_call(conn, quo_call_id, status=_status_for_event(event_type), **_call_fields(obj))
 
     if event_type == "call.summary.completed":
+        summary = _extract_summary(payload)
+        next_steps = _extract_next_steps(payload)
+        if api_client is not None and not _has_summary_content(summary, next_steps):
+            try:
+                summary_payload = api_client.get_call_summary(quo_call_id)
+                summary = _extract_summary_from_object(summary_payload)
+                next_steps = _extract_next_steps_from_object(summary_payload)
+                api_messages.append("Summary fetched from Quo API.")
+            except QuoApiError as exc:
+                api_messages.append(f"Could not fetch summary from Quo API: {exc}")
+
         summary_id, inserted = insert_summary(
             conn,
             call_id,
             quo_call_id,
-            summary=_extract_summary(payload),
-            next_steps=_extract_next_steps(payload),
+            summary=summary,
+            next_steps=next_steps,
         )
         return WebhookResult(
             accepted=True,
@@ -211,18 +233,27 @@ def _process_supported_event(conn, payload: dict[str, Any], event_type: str, raw
             duplicate=not inserted,
             call_id=call_id,
             summary_id=summary_id,
-            messages=["Summary stored." if inserted else "Summary already existed; no duplicate stored."],
+            messages=api_messages + ["Summary stored." if inserted else "Summary already existed; no duplicate stored."],
         )
 
     if event_type == "call.transcript.completed":
         plain_text, raw_dialogue = extract_transcript_text(payload)
+        transcript_payload = None
+        if api_client is not None and not plain_text:
+            try:
+                transcript_payload = api_client.get_call_transcript(quo_call_id)
+                plain_text, raw_dialogue = extract_transcript_text(transcript_payload)
+                api_messages.append("Transcript fetched from Quo API.")
+            except QuoApiError as exc:
+                api_messages.append(f"Could not fetch transcript from Quo API: {exc}")
+
         if not plain_text:
             return WebhookResult(
                 accepted=False,
                 event_type=event_type,
                 raw_event_id=raw_event_id,
                 call_id=call_id,
-                messages=["Transcript event stored, but no transcript text was found."],
+                messages=api_messages + ["Transcript event stored, but no transcript text was found."],
             )
 
         transcript_id, inserted = insert_transcript(
@@ -231,12 +262,12 @@ def _process_supported_event(conn, payload: dict[str, Any], event_type: str, raw
             quo_call_id,
             plain_text,
             raw_dialogue=raw_dialogue,
-            language=_extract_language(payload),
-            duration_seconds=_extract_duration_seconds(payload),
+            language=_extract_language(transcript_payload or payload),
+            duration_seconds=_extract_duration_seconds(transcript_payload or payload),
         )
 
         fitment_case_id = None
-        messages = ["Transcript stored." if inserted else "Transcript already existed; no duplicate stored."]
+        messages = api_messages + ["Transcript stored." if inserted else "Transcript already existed; no duplicate stored."]
         if not fitment_case_exists_for_call(conn, call_id):
             case = extract_fitment_case(plain_text)
             fitment_case_id = insert_fitment_case(conn, call_id, case)
@@ -260,9 +291,21 @@ def _process_supported_event(conn, payload: dict[str, Any], event_type: str, raw
         event_type=event_type,
         raw_event_id=raw_event_id,
         call_id=call_id,
-        messages=["Call event stored."],
+        messages=api_messages + ["Call event stored."],
     )
 
+
+
+def _has_summary_content(summary: object | None, next_steps: object | None) -> bool:
+    return bool(summary or next_steps)
+
+
+def _extract_summary_from_object(obj: dict[str, Any]) -> object | None:
+    return obj.get("summary") or obj.get("summaryPoints") or obj.get("points")
+
+
+def _extract_next_steps_from_object(obj: dict[str, Any]) -> object | None:
+    return obj.get("nextSteps") or obj.get("next_steps")
 
 def _payload_object(payload: dict[str, Any]) -> dict[str, Any]:
     data = payload.get("data")
@@ -298,12 +341,12 @@ def _status_for_event(event_type: str) -> str:
 
 def _extract_summary(payload: dict[str, Any]) -> object | None:
     obj = _payload_object(payload)
-    return obj.get("summary") or obj.get("summaryPoints") or obj.get("points") or obj
+    return _extract_summary_from_object(obj)
 
 
 def _extract_next_steps(payload: dict[str, Any]) -> object | None:
     obj = _payload_object(payload)
-    return obj.get("nextSteps") or obj.get("next_steps")
+    return _extract_next_steps_from_object(obj)
 
 
 def _extract_language(payload: dict[str, Any]) -> str | None:

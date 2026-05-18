@@ -27,6 +27,15 @@ def main() -> None:
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000)
 
+    fetch_call_parser = subparsers.add_parser("fetch-call", help="Fetch call details from Quo by call ID.")
+    fetch_call_parser.add_argument("call_id")
+
+    fetch_transcript_parser = subparsers.add_parser("fetch-transcript", help="Fetch a call transcript from Quo by call ID.")
+    fetch_transcript_parser.add_argument("call_id")
+
+    fetch_summary_parser = subparsers.add_parser("fetch-summary", help="Fetch a call summary from Quo by call ID.")
+    fetch_summary_parser.add_argument("call_id")
+
     ingest_parser = subparsers.add_parser("ingest", help="Ingest a plain-text transcript.")
     ingest_parser.add_argument("transcript_path", type=Path)
     ingest_parser.add_argument("--quo-call-id", required=True)
@@ -67,6 +76,19 @@ def main() -> None:
         from .web import run_webhook_server
 
         run_webhook_server(host=args.host, port=args.port)
+        return
+
+    if args.command in {"fetch-call", "fetch-transcript", "fetch-summary"}:
+        from .quo_api import QuoApiClient
+
+        client = QuoApiClient.from_env()
+        if args.command == "fetch-call":
+            data = client.get_call(args.call_id)
+        elif args.command == "fetch-transcript":
+            data = client.get_call_transcript(args.call_id)
+        else:
+            data = client.get_call_summary(args.call_id)
+        print(json.dumps(data, indent=2))
         return
 
     if args.command == "search":

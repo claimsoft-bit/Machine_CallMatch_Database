@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from .database import connect, init_db
+from .quo_api import QuoApiClient
 from .quo_webhook import process_webhook_event
 
 
@@ -14,6 +15,14 @@ def run_webhook_server(host: str = "127.0.0.1", port: int = 8000) -> None:
     server = ThreadingHTTPServer((host, port), QuoWebhookHandler)
     print(f"Listening for Quo webhooks at http://{host}:{port}/quo/webhook")
     server.serve_forever()
+
+
+
+def _optional_api_client() -> QuoApiClient | None:
+    try:
+        return QuoApiClient.from_env()
+    except RuntimeError:
+        return None
 
 
 class QuoWebhookHandler(BaseHTTPRequestHandler):
@@ -36,8 +45,9 @@ class QuoWebhookHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Expected a JSON request body"})
             return
 
+        api_client = _optional_api_client()
         with connect() as conn:
-            result = process_webhook_event(conn, payload)
+            result = process_webhook_event(conn, payload, api_client=api_client)
 
         status = HTTPStatus.ACCEPTED if result.accepted else HTTPStatus.UNPROCESSABLE_ENTITY
         self._send_json(status, result.as_dict())

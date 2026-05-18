@@ -38,7 +38,7 @@ Keep real credentials out of Git. For local development, create a `.env` file fr
 QUO_API_KEY=your-api-key
 ```
 
-The webhook receiver does not need the API key just to receive Quo webhook payloads, but upcoming API fetch/register commands will read it from the environment.
+The webhook receiver does not need the API key just to receive Quo webhook payloads, but API fetch commands and sparse webhook enrichment read it from the environment.
 
 ## Quo Webhook Service
 
@@ -70,6 +70,16 @@ Handled Quo event types:
 - `call.transcript.completed`
 
 Every webhook payload is first stored in `raw_events`. Transcript-completed events also store the transcript and create one conservative fitment case for human review. Duplicate webhook deliveries are ignored by event ID.
+
+Fetch call data directly from Quo when you have a call ID:
+
+```bash
+PYTHONPATH=src python3 -m fitment_kb fetch-call QUO_CALL_ID
+PYTHONPATH=src python3 -m fitment_kb fetch-transcript QUO_CALL_ID
+PYTHONPATH=src python3 -m fitment_kb fetch-summary QUO_CALL_ID
+```
+
+If a transcript or summary webhook only contains the call ID, the webhook service will use `QUO_API_KEY` from `.env` to retrieve the missing transcript or summary from Quo before saving it.
 
 ## Project Shape
 
