@@ -1,0 +1,20 @@
+{
+  "id": "evt-transcript-001",
+  "type": "call.transcript.completed",
+  "data": {
+    "object": {
+      "callId": "quo-call-001",
+      "language": "en",
+      "dialogue": [
+        {
+          "speaker": "Customer",
+          "text": "I have a Bobcat T650 and need to know if a brush cutter will fit."
+        },
+        {
+          "speaker": "Rep",
+          "text": "It should fit if it has standard skid steer quick attach and enough hydraulic flow."
+        }
+      ]
+    }
+  }
+}

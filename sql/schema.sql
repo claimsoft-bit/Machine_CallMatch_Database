@@ -126,3 +126,7 @@ CREATE INDEX IF NOT EXISTS idx_fitment_cases_product ON fitment_cases(product_sk
 CREATE INDEX IF NOT EXISTS idx_fitment_cases_review ON fitment_cases(needs_human_review, created_at);
 CREATE INDEX IF NOT EXISTS idx_machine_specs_lookup ON machine_specs(make, model);
 CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_call_transcripts_quo_call_id ON call_transcripts(quo_call_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_call_summaries_quo_call_id ON call_summaries(quo_call_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_raw_events_dedupe ON raw_events(source, event_type, external_id)
+WHERE external_id IS NOT NULL;

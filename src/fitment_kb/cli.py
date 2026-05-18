@@ -23,6 +23,10 @@ def main() -> None:
     subparsers.add_parser("init-db", help="Create or update the local database schema.")
     subparsers.add_parser("seed", help="Load starter product examples.")
 
+    serve_parser = subparsers.add_parser("serve-webhooks", help="Run the local Quo webhook service.")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8000)
+
     ingest_parser = subparsers.add_parser("ingest", help="Ingest a plain-text transcript.")
     ingest_parser.add_argument("transcript_path", type=Path)
     ingest_parser.add_argument("--quo-call-id", required=True)
@@ -57,6 +61,12 @@ def main() -> None:
             insert_transcript(conn, call_id, args.quo_call_id, transcript)
             case_id = insert_fitment_case(conn, call_id, case)
         print(json.dumps({"fitment_case_id": case_id, "case": case.__dict__}, indent=2))
+        return
+
+    if args.command == "serve-webhooks":
+        from .web import run_webhook_server
+
+        run_webhook_server(host=args.host, port=args.port)
         return
 
     if args.command == "search":

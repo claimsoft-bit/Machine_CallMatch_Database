@@ -30,6 +30,38 @@ Use a different database path with:
 FITMENT_DB_PATH=/path/to/fitment.sqlite3 python3 -m fitment_kb init-db
 ```
 
+
+## Quo Webhook Service
+
+Run the local webhook receiver with:
+
+```bash
+PYTHONPATH=src python3 -m fitment_kb serve-webhooks --host 127.0.0.1 --port 8000
+```
+
+Health check:
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+Local transcript event test:
+
+```bash
+curl -X POST http://127.0.0.1:8000/quo/webhook \
+  -H "Content-Type: application/json" \
+  --data-binary @examples/webhooks/call-transcript-completed.json
+```
+
+Handled Quo event types:
+
+- `call.completed`
+- `call.recording.completed`
+- `call.summary.completed`
+- `call.transcript.completed`
+
+Every webhook payload is first stored in `raw_events`. Transcript-completed events also store the transcript and create one conservative fitment case for human review. Duplicate webhook deliveries are ignored by event ID.
+
 ## Project Shape
 
 - `sql/schema.sql`: local development schema.

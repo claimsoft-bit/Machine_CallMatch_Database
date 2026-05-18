@@ -1,0 +1,15 @@
+{
+  "id": "evt-summary-001",
+  "type": "call.summary.completed",
+  "data": {
+    "object": {
+      "callId": "quo-call-001",
+      "summary": [
+        "Customer asked whether a brush cutter fits a Bobcat T650."
+      ],
+      "nextSteps": [
+        "Confirm hydraulic flow and coupler type."
+      ]
+    }
+  }
+}
