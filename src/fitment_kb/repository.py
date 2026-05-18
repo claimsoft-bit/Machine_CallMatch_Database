@@ -298,3 +298,231 @@ def seed_products(conn: sqlite3.Connection, products: Iterable[dict[str, object]
         """,
         list(products),
     )
+
+
+def get_review_case(conn: sqlite3.Connection, case_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT fc.*, c.quo_call_id, c.participant_phone, c.completed_at, ct.plain_text AS transcript_text
+        FROM fitment_cases fc
+        LEFT JOIN calls c ON c.id = fc.call_id
+        LEFT JOIN call_transcripts ct ON ct.call_id = fc.call_id
+        WHERE fc.id = ?
+        """,
+        (case_id,),
+    ).fetchone()
+
+
+def review_queue(conn: sqlite3.Connection, *, status: str = "pending", limit: int = 50) -> list[sqlite3.Row]:
+    if status == "all":
+        return conn.execute(
+            """
+            SELECT fc.*, c.quo_call_id, c.participant_phone, c.completed_at
+            FROM fitment_cases fc
+            LEFT JOIN calls c ON c.id = fc.call_id
+            ORDER BY fc.created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    return conn.execute(
+        """
+        SELECT fc.*, c.quo_call_id, c.participant_phone, c.completed_at
+        FROM fitment_cases fc
+        LEFT JOIN calls c ON c.id = fc.call_id
+        WHERE fc.review_status = ?
+        ORDER BY fc.created_at DESC
+        LIMIT ?
+        """,
+        (status, limit),
+    ).fetchall()
+
+
+def update_review_case(
+    conn: sqlite3.Connection,
+    case_id: int,
+    *,
+    review_status: str,
+    reviewer: str | None = None,
+    review_notes: str | None = None,
+    corrections: dict[str, object] | None = None,
+    crm_external_id: str | None = None,
+) -> sqlite3.Row:
+    allowed = {"pending", "approved", "corrected", "rejected", "needs_more_info"}
+    if review_status not in allowed:
+        raise ValueError(f"Invalid review status: {review_status}")
+
+    current = get_review_case(conn, case_id)
+    if current is None:
+        raise KeyError(f"Fitment case not found: {case_id}")
+
+    updates = {
+        "customer_question": current["customer_question"],
+        "machine_make": current["machine_make"],
+        "machine_model": current["machine_model"],
+        "machine_year": current["machine_year"],
+        "machine_type": current["machine_type"],
+        "serial_number": current["serial_number"],
+        "attachment_or_part": current["attachment_or_part"],
+        "product_sku": current["product_sku"],
+        "fitment_status": current["fitment_status"],
+        "fitment_answer": current["fitment_answer"],
+        "constraints_json": current["constraints_json"],
+        "required_specs_json": current["required_specs_json"],
+        "confidence": current["confidence"],
+        "evidence_quote": current["evidence_quote"],
+    }
+
+    for key, value in (corrections or {}).items():
+        column = _correction_column(key)
+        if column is None:
+            continue
+        if column in {"constraints_json", "required_specs_json"}:
+            updates[column] = json.dumps(value)
+        else:
+            updates[column] = value
+
+    conn.execute(
+        """
+        UPDATE fitment_cases
+        SET customer_question = ?,
+            machine_make = ?,
+            machine_model = ?,
+            machine_year = ?,
+            machine_type = ?,
+            serial_number = ?,
+            attachment_or_part = ?,
+            product_sku = ?,
+            fitment_status = ?,
+            fitment_answer = ?,
+            constraints_json = ?,
+            required_specs_json = ?,
+            confidence = ?,
+            evidence_quote = ?,
+            needs_human_review = ?,
+            review_status = ?,
+            reviewed_by = ?,
+            reviewed_at = CURRENT_TIMESTAMP,
+            review_notes = ?,
+            crm_external_id = COALESCE(?, crm_external_id),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (
+            updates["customer_question"],
+            updates["machine_make"],
+            updates["machine_model"],
+            updates["machine_year"],
+            updates["machine_type"],
+            updates["serial_number"],
+            updates["attachment_or_part"],
+            updates["product_sku"],
+            updates["fitment_status"],
+            updates["fitment_answer"],
+            updates["constraints_json"],
+            updates["required_specs_json"],
+            updates["confidence"],
+            updates["evidence_quote"],
+            int(review_status in {"pending", "needs_more_info"}),
+            review_status,
+            reviewer,
+            review_notes,
+            crm_external_id,
+            case_id,
+        ),
+    )
+    row = get_review_case(conn, case_id)
+    if row is None:
+        raise KeyError(f"Fitment case not found after update: {case_id}")
+    return row
+
+
+def promote_case_to_rule(
+    conn: sqlite3.Connection,
+    case_id: int,
+    *,
+    rule_name: str | None = None,
+    rule_type: str = "reviewed_fitment",
+) -> int:
+    case = get_review_case(conn, case_id)
+    if case is None:
+        raise KeyError(f"Fitment case not found: {case_id}")
+    if case["review_status"] not in {"approved", "corrected"}:
+        raise ValueError("Only approved or corrected cases can be promoted to fitment rules.")
+
+    name = rule_name or _default_rule_name(case)
+    condition = {
+        "machine_make": case["machine_make"],
+        "machine_model": case["machine_model"],
+        "machine_year": case["machine_year"],
+        "attachment_or_part": case["attachment_or_part"],
+        "product_sku": case["product_sku"],
+        "constraints": _json_loads(case["constraints_json"], []),
+        "required_specs": _json_loads(case["required_specs_json"], {}),
+    }
+    cursor = conn.execute(
+        """
+        INSERT INTO fitment_rules (
+            rule_name,
+            machine_make,
+            machine_model,
+            product_sku,
+            rule_type,
+            condition_json,
+            answer,
+            source_case_id,
+            source_call_id,
+            confidence
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            name,
+            case["machine_make"],
+            case["machine_model"],
+            case["product_sku"],
+            rule_type,
+            json.dumps(condition),
+            case["fitment_answer"],
+            case["id"],
+            case["call_id"],
+            max(float(case["confidence"] or 0), 0.85),
+        ),
+    )
+    return int(cursor.lastrowid)
+
+
+def _correction_column(key: str) -> str | None:
+    mapping = {
+        "customer_question": "customer_question",
+        "machine_make": "machine_make",
+        "machine_model": "machine_model",
+        "machine_year": "machine_year",
+        "machine_type": "machine_type",
+        "serial_number": "serial_number",
+        "attachment_or_part": "attachment_or_part",
+        "product_sku": "product_sku",
+        "fitment_status": "fitment_status",
+        "fitment_answer": "fitment_answer",
+        "constraints": "constraints_json",
+        "required_specs": "required_specs_json",
+        "confidence": "confidence",
+        "evidence_quote": "evidence_quote",
+    }
+    return mapping.get(key)
+
+
+def _default_rule_name(case: sqlite3.Row) -> str:
+    machine = " ".join(part for part in [case["machine_make"], case["machine_model"]] if part) or "Unknown machine"
+    product = case["product_sku"] or case["attachment_or_part"] or "unknown product"
+    return f"{machine} -> {product}"
+
+
+def _json_loads(value: str | None, fallback):
+    if not value:
+        return fallback
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return fallback

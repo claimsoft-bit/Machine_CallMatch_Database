@@ -81,6 +81,21 @@ PYTHONPATH=src python3 -m fitment_kb fetch-summary QUO_CALL_ID
 
 If a transcript or summary webhook only contains the call ID, the webhook service will use `QUO_API_KEY` from `.env` to retrieve the missing transcript or summary from Quo before saving it.
 
+
+## CRM Review API
+
+The review queue is exposed as JSON endpoints so it can be embedded inside the CRM instead of living as a separate tool. See `docs/crm-review-api.md` for the handoff contract.
+
+Core endpoints:
+
+```text
+GET  /crm/review-cases?status=pending&limit=50
+GET  /crm/review-cases/{case_id}
+POST /crm/review-cases/{case_id}/decision
+```
+
+Approved or corrected cases can be promoted into `fitment_rules`, which becomes the reviewed knowledge layer for future answer generation.
+
 ## Project Shape
 
 - `sql/schema.sql`: local development schema.

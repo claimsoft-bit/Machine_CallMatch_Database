@@ -56,7 +56,13 @@ CREATE TABLE IF NOT EXISTS fitment_cases (
     confidence REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
     evidence_quote TEXT,
     needs_human_review INTEGER NOT NULL DEFAULT 1,
+    review_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+        review_status IN ('pending', 'approved', 'corrected', 'rejected', 'needs_more_info')
+    ),
+    reviewed_by TEXT,
+    reviewed_at TEXT,
     review_notes TEXT,
+    crm_external_id TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -105,6 +111,7 @@ CREATE TABLE IF NOT EXISTS fitment_rules (
     rule_type TEXT NOT NULL,
     condition_json TEXT NOT NULL DEFAULT '{}',
     answer TEXT NOT NULL,
+    source_case_id INTEGER REFERENCES fitment_cases(id) ON DELETE SET NULL,
     source_call_id INTEGER REFERENCES calls(id) ON DELETE SET NULL,
     confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -124,6 +131,7 @@ CREATE TABLE IF NOT EXISTS raw_events (
 CREATE INDEX IF NOT EXISTS idx_fitment_cases_machine ON fitment_cases(machine_make, machine_model);
 CREATE INDEX IF NOT EXISTS idx_fitment_cases_product ON fitment_cases(product_sku, attachment_or_part);
 CREATE INDEX IF NOT EXISTS idx_fitment_cases_review ON fitment_cases(needs_human_review, created_at);
+CREATE INDEX IF NOT EXISTS idx_fitment_cases_review_status ON fitment_cases(review_status, created_at);
 CREATE INDEX IF NOT EXISTS idx_machine_specs_lookup ON machine_specs(make, model);
 CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_call_transcripts_quo_call_id ON call_transcripts(quo_call_id);
